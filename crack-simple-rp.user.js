@@ -4796,7 +4796,8 @@ ${OUTPUT_COMMON}`;
             this.draftEtag = repository.etags?.get(`${repository.root}/rooms/${identity.roomKey}`);
           }
           this.preview = null;
-          this.auto.due = false;
+          // 저장된 마지막 구축 턴 기준으로 다시 판정한다(압축·구축 중 추가된 턴 포함).
+          this.auto.due = Boolean(this.turnCountCache) && this.turnCountCache.total > saved.lastBuild.lastTurn + this.settings.autoBuildPeriod;
           this.auto.warning = '';
           this.auto.observedTotal = this.turnCountCache?.total ?? this.auto.observedTotal;
           if (this.injection.intent) {
