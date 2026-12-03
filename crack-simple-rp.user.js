@@ -152,6 +152,23 @@
   function nextTimestamp(previous = 0) {
     return Math.max(Date.now(), Number(previous) + 1);
   }
+  // 복원은 백업의 수정 시각을 그대로 둔다. 현재 저장본이 같거나 더 최신인 기록만 그 시각 바로 뒤로 올려,
+  // 채팅에 이미 주입된 이전 저장본 블록이 복원본보다 최신으로 판정되지 않게 한다.
+  function keepRestoredTimes(replacement, previous) {
+    const after = (record, old) => {
+      if (old && old.updatedAt >= record.updatedAt) {
+        record.updatedAt = old.updatedAt + 1;
+      }
+    };
+    for (const [key, room] of Object.entries(replacement.rooms)) {
+      after(room.meta, previous.rooms[key]?.meta);
+    }
+    after(replacement.settings, previous.settings);
+    after(replacement.presets.library, previous.presets?.library);
+    for (const [key, record] of Object.entries(replacement.presets.links)) {
+      after(record, previous.presets?.links[key]);
+    }
+  }
   function wait(milliseconds) {
     return new Promise(resolve => setTimeout(resolve, milliseconds));
   }
@@ -1421,9 +1438,14 @@
 A → B 관계는 A가 B를 향한 의미·태도이며 B의 감정/인지를 자동 확정하지 않는다. 현재값·과거 핵심 전환·남은 쟁점을 구별한다. 화자→상대의 호칭·말투와 상황별 조건을 유지한다. 참조를 매 장면 같은 반응을 강제하는 명령으로 해석하지 않는다.
 사용자 캐릭터의 행동·속마음·동의·관계 선택을 대신 결정하지 않는다. 필요한 기억을 장면에 자연스럽게 반영한다.
 `.trim();
+  // 주입 본문의 분류 순서. 화면의 주입 목록도 같은 순서를 쓴다.
+  const INJECTION_GROUPS = [['extras', '진행 규칙 · 기타', '사용자가 직접 작성한 진행·문체·출력 지시. 극중 사실과 구분한다.'], ['summary', '서사요약', '처음부터 저장 시점까지의 큰 줄기. 서사 순서.'], ['state', '현재상태', '저장 시점에 유효한 지속 상태. 이후 확정된 변화 우선.'], ['dateLogs', '날짜로그', '과거 사건의 일부. 당시의 시점·인지 범위를 따른다.'], ['facts', '인지 경계', '객관 사실과 인물별 실제 인지 범위.'], ['speech', '현재 호칭·말투', '화자 → 상대 방향과 유효한 상황 조건.'], ['relationships', '관계·감정선', '방향별 현재 의미·핵심 전환·남은 쟁점.'], ['lore', '자료집', '반복 참조 설정·실제 핵심 대사. 사건/소문/주장 구분.']];
+  function injectionOrder(selected) {
+    const rank = kind => INJECTION_GROUPS.findIndex(([key]) => key === kind);
+    return [...selected].sort((left, right) => rank(left.kind) - rank(right.kind) || left.order - right.order);
+  }
   function formatInjection(room, selected) {
     const actors = room.memory.people.actors;
-    const groups = [['extras', '진행 규칙 · 기타', '사용자가 직접 작성한 진행·문체·출력 지시. 극중 사실과 구분한다.'], ['summary', '서사요약', '처음부터 저장 시점까지의 큰 줄기. 서사 순서.'], ['state', '현재상태', '저장 시점에 유효한 지속 상태. 이후 확정된 변화 우선.'], ['dateLogs', '날짜로그', '과거 사건의 일부. 당시의 시점·인지 범위를 따른다.'], ['facts', '인지 경계', '객관 사실과 인물별 실제 인지 범위.'], ['speech', '현재 호칭·말투', '화자 → 상대 방향과 유효한 상황 조건.'], ['relationships', '관계·감정선', '방향별 현재 의미·핵심 전환·남은 쟁점.'], ['lore', '자료집', '반복 참조 설정·실제 핵심 대사. 사건/소문/주장 구분.']];
     const parts = [INJECTION_INTERPRETATION];
     if (actors.length) {
       const usedIds = new Set();
@@ -1447,7 +1469,7 @@ A → B 관계는 A가 B를 향한 의미·태도이며 B의 감정/인지를 �
         parts.push('## 인물 표기\n' + names.map(actor => `- ${actor.name}${actor.aliases.length ? ` (별칭: ${actor.aliases.join('·')})` : ''}${actor.isPlayer ? ' · 사용자 캐릭터' : ''}`).join('\n'));
       }
     }
-    for (const [kind, title, interpretation] of groups) {
+    for (const [kind, title, interpretation] of INJECTION_GROUPS) {
       const items = selected.filter(candidate => candidate.kind === kind).sort((left, right) => left.order - right.order);
       if (items.length) {
         parts.push(`## ${title}\n${interpretation}\n\n${items.map(item => item.text).join('\n\n')}`);
@@ -1924,7 +1946,8 @@ ${OUTPUT_COMMON}`;
   const DEFAULT_GUIDES = {
     full: guideText([String.raw`[전체구축]
 채택된 RP 전체를 처음부터 끝까지 읽고 마지막 완료 턴 기준의 기억 전체를 새로 만든다.
-- 기존 신원 참고는 같은 인물·사실·자료의 ID를 이어 쓰는 데만 쓴다. 사건·전달·관계의 근거는 RP 원문에서 확인한다.
+- 기존 인물 참고는 같은 인물의 ID와 이름을 이어 쓰는 데만 쓴다. 원문에 근거가 없거나 중복된 인물은 다시 등록하지 않는다.
+- 모든 사건·사실·말투·관계·자료는 RP 원문만 근거로 새로 작성한다.
 - 범위·채택 분기·날짜·주체 → 사건의 원인·선택·결과 → 지속 상태 → 인물별 정보 습득 → 말투 → 관계 → 반복 자료 순으로 판독한다.
 - 마지막에 앞·중간·끝과 마지막 완료 턴을 다시 대조해 빠진 지속값·사건·전달·관계 전환·핵심 대사를 찾는다.`,
     GUIDE_PARTS.role, GUIDE_PARTS.evidence, GUIDE_PARTS.canon, GUIDE_PARTS.fidelity, GUIDE_PARTS.areas, ...GUIDE_AREAS, GUIDE_PARTS.style, MEMORY_FULL_GUIDE]),
@@ -2500,19 +2523,13 @@ ${OUTPUT_COMMON}`;
         transaction.onabort = () => reject(failure || new SimpleRPError('로컬 삭제에 실패했습니다.'));
       });
     }
-    async replace(snapshot, expectedStamp, refreshTimes = false, overwrite = false) {
+    async replace(snapshot, expectedStamp, previous = null, overwrite = false) {
       this.assertWritable();
       await new SchemaValidator().snapshot(snapshot);
       const database = await this.open();
       const replacement = clone(snapshot);
-      if (refreshTimes) {
-        Object.values(replacement.rooms).forEach(room => {
-          room.meta.updatedAt = nextTimestamp(room.meta.updatedAt);
-        });
-        replacement.settings.updatedAt = nextTimestamp(replacement.settings.updatedAt);
-        for (const record of [replacement.presets.library, ...Object.values(replacement.presets.links)]) {
-          record.updatedAt = nextTimestamp(record.updatedAt);
-        }
+      if (previous) {
+        keepRestoredTimes(replacement, previous);
       }
       return new Promise((resolve, reject) => {
         const transaction = database.transaction(['rooms', 'roomIndex', 'settings', 'presets', 'presetLinks', 'meta'], 'readwrite');
@@ -3242,19 +3259,13 @@ ${OUTPUT_COMMON}`;
         this.onNotice?.(new SimpleRPError(`채팅방은 삭제됐지만 프리셋 연결을 삭제하지 못했습니다. ${errorMessage(error)}`));
       }
     }
-    async replace(snapshot, expectedEtag, refreshTimes = false, overwrite = false) {
+    async replace(snapshot, expectedEtag, previous = null, overwrite = false) {
       await this.assertWriteAllowed();
       await new SchemaValidator().snapshot(snapshot);
       // 전체 복원·저장소 복사도 로컬과 같은 기기 시각 함수를 사용한다.
       const replacement = clone(snapshot);
-      if (refreshTimes) {
-        for (const room of Object.values(replacement.rooms)) {
-          room.meta.updatedAt = nextTimestamp(room.meta.updatedAt);
-        }
-        replacement.settings.updatedAt = nextTimestamp(replacement.settings.updatedAt);
-        for (const record of [replacement.presets.library, ...Object.values(replacement.presets.links)]) {
-          record.updatedAt = nextTimestamp(record.updatedAt);
-        }
+      if (previous) {
+        keepRestoredTimes(replacement, previous);
       }
       await this.conditionalWrite(this.root, this.encodeSnapshot(replacement), expectedEtag, overwrite);
       this.etags.clear();
@@ -4518,6 +4529,11 @@ ${OUTPUT_COMMON}`;
       // 메시지 소속 ID는 분기에서 달라질 수 있다. 이벤트는 재조회 신호일 뿐이며
       // 쓰기 출처 검증은 현재 URL/계정/epoch와 단건 메시지 ID로 수행한다.
       this.adapter.onChange = (chatId, kind, messageId) => {
+        // 응답 실패는 완료 이벤트도 새 AI 응답도 남기지 않아 생성 중 상태가 풀리지 않는다.
+        // 사용자가 그 방의 메시지를 삭제했다면 생성은 끝난 것으로 본다.
+        if (kind === 'deleted' && chatId && this.adapter.generation?.chatId === chatId) {
+          this.adapter.generation = null;
+        }
         this.messageChangeSequence += 1;
         this.markMessageChange(kind, messageId);
         if (this.turnCountCache) {
@@ -5802,37 +5818,12 @@ ${OUTPUT_COMMON}`;
         ...(mode === 'continue' ? { baseHash: await memoryBaseHash(draft.memory) } : {})
       };
       const logs = selected.map((turn, index) => `===== ${source.fromTurn + index}턴 =====\n` + turn.messages.map(message => `[${message.role.toUpperCase()}]\n${cleanAnalysisLog(message.text)}`).join('\n')).join('\n');
-      const baseline = mode === 'continue' ? mapMemoryIds(draft.memory, new Map([...memoryAliases(draft.memory)].map(([alias, id]) => [id, alias]))) : {
-        actors: clone(draft.memory.people.actors),
-        identityMap: {
-          dateLogs: draft.memory.dateLogs.map(item => ({
-            id: item.id,
-            date: item.date,
-            title: item.title
-          })),
-          facts: draft.memory.people.facts.map(item => ({
-            id: item.id,
-            title: item.title
-          })),
-          speech: draft.memory.people.speech.map(item => ({
-            id: item.id,
-            speakerId: item.speakerId,
-            targetId: item.targetId
-          })),
-          relationships: draft.memory.people.relationships.map(item => ({
-            id: item.id,
-            fromId: item.fromId,
-            toId: item.toId
-          })),
-          lore: draft.memory.lore.map(item => ({
-            id: item.id,
-            name: item.name,
-            type: item.type
-          }))
-        },
-      };
+      // 전체구축은 기억을 새로 만들도록 인물 명부만 참고로 보낸다(같은 인물의 ID·이름 유지용).
+      const baseline = mode === 'continue'
+        ? mapMemoryIds(draft.memory, new Map([...memoryAliases(draft.memory)].map(([alias, id]) => [id, alias])))
+        : { actors: clone(draft.memory.people.actors) };
       const reference = await JsonWork.run('compact', baseline);
-      const label = mode === 'continue' ? '기존 기억 전체' : '기존 신원 참고';
+      const label = mode === 'continue' ? '기존 기억 전체' : '기존 인물 참고';
       const text = `[작업 지침]\n${guide}\n[/작업 지침]\n\n[입력 자료]\n[요청 메타]\n${JSON.stringify(source)}\n[/요청 메타]\n[${label}]\n${reference}\n[/${label}]\n[RP 로그]\n${logs}\n[/RP 로그]\n[/입력 자료]`;
       assertActive();
       prepared.assertActive();
@@ -5924,7 +5915,7 @@ ${OUTPUT_COMMON}`;
         if (run.length < 2) {
           nodes.push({ item: run[0].item });
         } else {
-          let node = { key: `${run[0].item.id}:${depth}`, label, count: run.length, children: build(run, depth + 1) };
+          let node = { key: `${run[0].item.id}:${depth}`, label, count: run.length, first: run[0].index, last: run[run.length - 1].index, children: build(run, depth + 1) };
           while (node.children.length === 1 && node.children[0].children) {
             node = { ...node, label: `${node.label} ${node.children[0].label}`, children: node.children[0].children };
           }
@@ -5934,7 +5925,7 @@ ${OUTPUT_COMMON}`;
       }
       return nodes;
     };
-    return build(items.map(item => ({ item, path: datePath(item.date.display) })), 0);
+    return build(items.map((item, index) => ({ item, index, path: datePath(item.date.display) })), 0);
   }
   function dateGroupKeys(nodes) {
     return nodes.flatMap(node => node.children ? [node.key, ...dateGroupKeys(node.children)] : []);
@@ -5975,8 +5966,7 @@ ${OUTPUT_COMMON}`;
     "link": "<path d=\"M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1\"/>",
     "collapse": "<path d=\"m7 4 5 5 5-5M7 20l5-5 5 5\"/>",
     "expand": "<path d=\"m7 9 5-5 5 5M7 15l5 5 5-5\"/>",
-    "up": "<path d=\"M12 20V5m-6 6 6-6 6 6\"/>",
-    "down": "<path d=\"M12 4v15m-6-6 6 6 6-6\"/>",
+    "grip": "<path d=\"M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01\" stroke-width=\"2.6\"/>",
     "update": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 17V7m-4 4 4-4 4 4\"/>",
     "help": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 8a3 3 0 0 1 6 1c0 2-3 2-3 4m0 3h.01\"/>",
     "flame": "<path d=\"M12 2c1 5 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 0 3 1 4 2 4 2-2 2-5 1-8Z\"/><path d=\"M12 12c-2 2-3 3-3 5a3 3 0 0 0 6 0c0-2-2-3-3-5Z\"/>"
@@ -6284,10 +6274,25 @@ h3 {
     font-weight: 600;
 }
 .simplerp-summary-body {
-    padding: 4px 2px;
-    white-space: pre-wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, max-content) 1fr;
+    gap: 5px 8px;
+    padding: 8px 4px;
     color: #c8d2e4;
     font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.simplerp-summary-no {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--simplerp-muted);
+}
+.simplerp-summary-body strong {
+    max-width: 10em;
+    color: #e8edf6;
+}
+.simplerp-summary-line {
+    grid-column: 1 / -1;
 }
 .simplerp-record-body {
     padding: 5px 10px 12px 16px;
@@ -6927,6 +6932,9 @@ button[aria-pressed=true], .simplerp-active {
   function iconButton(action, name, glyph, attributes = '') {
     return `<button type="button" class="simplerp-icon-btn" data-action="${action}" title="${html(name)}" aria-label="${html(name)}" ${attributes}>${icon(glyph)}</button>`;
   }
+  function dragHandle(index) {
+    return `<span class="simplerp-icon-btn simplerp-drag" data-drag="${index}" title="끌어서 순서 변경" aria-label="끌어서 순서 변경">${icon('grip')}</span>`;
+  }
   function textButton(action, name, glyph = '', attributes = '') {
     return `<button type="button" class="simplerp-btn" data-action="${action}" ${attributes}>${glyph ? icon(glyph) : ''}${html(name)}</button>`;
   }
@@ -7241,6 +7249,12 @@ button[aria-pressed=true], .simplerp-active {
                 .simplerp-api-login-hint { display:block; color:var(--simplerp-muted); font-size:11px; }
                 .simplerp-history-bar { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--simplerp-line); margin-bottom:0; }
                 .simplerp-history-bar + .simplerp-list { margin-top:0; }
+                .simplerp-history-bar + .simplerp-toolbar { margin-top:7px; }
+                .simplerp-drag { cursor:grab; touch-action:none; color:#7d8aa2; }
+                .simplerp-drop-host { position:relative; }
+                .simplerp-drop-marker { position:absolute; left:0; right:0; height:2px; background:var(--simplerp-accent); pointer-events:none; z-index:2; }
+                .simplerp-drop-marker[data-invalid=true] { background:var(--simplerp-red); }
+                .simplerp-dragging { opacity:.45; }
                 .simplerp-history-tabs { display:flex; align-self:stretch; gap:3px; flex-shrink:0; }
                 .simplerp-history-tabs button { border:1px solid transparent; border-bottom:0; border-radius:7px 7px 0 0; background:transparent; font-size:11px; padding:7px 8px; margin-bottom:-1px; }
                 .simplerp-history-tabs [aria-pressed=true] { border-color:var(--simplerp-line); background:#263248; color:var(--simplerp-accent); }
@@ -7284,7 +7298,17 @@ button[aria-pressed=true], .simplerp-active {
         event.preventDefault();
         this.run(() => this.closeMain());
       });
+      this.main.addEventListener('pointerdown', event => {
+        const handle = event.target.closest('[data-drag]');
+        if (handle && event.button === 0) {
+          this.run(() => this.startDrag(event, handle));
+        }
+      });
       this.shadow.addEventListener('click', event => {
+        if (event.target.closest('[data-drag]')) {
+          event.preventDefault();
+          return;
+        }
         const button = event.target.closest('[data-action]');
         if (!button || button.disabled) {
           return;
@@ -7529,10 +7553,6 @@ button[aria-pressed=true], .simplerp-active {
         extras: () => this.extrasView()
       }[this.currentTab]();
       body.innerHTML = other + content;
-      const summary = body.querySelector('[data-summary-body]');
-      if (summary) {
-        this.mountText(summary, room.memory.summary.body);
-      }
       expanded.forEach(key => {
         const details = Array.from(body.querySelectorAll('details[data-record]')).find(item => item.dataset.record === key);
         if (details) {
@@ -7541,14 +7561,21 @@ button[aria-pressed=true], .simplerp-active {
         }
       });
       const search = body.querySelector('[data-lore-search]');
-      search?.addEventListener('input', () => {
+      // 다시 그리면 입력창이 교체되므로 한글 조합 중에는 그리지 않고 조합이 끝난 뒤 반영한다.
+      const applySearch = () => {
         const caret = search.selectionStart;
         this.search = search.value;
         this.render();
         const replacement = this.main.querySelector('[data-lore-search]');
         replacement.focus();
         replacement.setSelectionRange(caret, caret);
+      };
+      search?.addEventListener('input', event => {
+        if (!event.isComposing) {
+          applySearch();
+        }
       });
+      search?.addEventListener('compositionend', applySearch);
       body.querySelector('[data-lore-type]')?.addEventListener('change', event => {
         this.loreType = event.target.value;
         this.render();
@@ -7620,7 +7647,7 @@ button[aria-pressed=true], .simplerp-active {
           <div class="simplerp-list-title">
           <span>${injected ? '주입 중' : '주입 후보'} ${selected.length}${injected && controller.dirty ? '<small class="simplerp-draft-notice"> · 수정본 저장 후 갱신합니다</small>' : ''}</span>
           </div>
-          <div class="simplerp-list">${selected.map(item => `<div class="simplerp-injected-row"><span class="simplerp-tag simplerp-tag-${this.kindColor(item.kind)}">${html(item.kind === 'lore' ? item.item.type : this.kindLabel(item.kind))}</span><strong>${html(item.title)}</strong><small>${displayCount(item.text.length)}자</small></div>`).join('') || '<p class="simplerp-empty">주입할 기억 없음</p>'}</div>`;
+          <div class="simplerp-list">${injectionOrder(selected).map(item => `<div class="simplerp-injected-row"><span class="simplerp-tag simplerp-tag-${this.kindColor(item.kind)}">${html(item.kind === 'lore' ? item.item.type : this.kindLabel(item.kind))}</span><strong>${html(item.title)}</strong><small>${displayCount(item.text.length)}자</small></div>`).join('') || '<p class="simplerp-empty">주입할 기억 없음</p>'}</div>`;
     }
     autoStatus() {
       const controller = this.controller;
@@ -7709,7 +7736,7 @@ button[aria-pressed=true], .simplerp-active {
       this.recordData.set(key, { item, kind, body });
       const excluded = this.controller.showingCurrentRoom && this.controller.preview?.excluded.some(row => row.id === item.id);
       const typeChip = kind === 'lore' ? `<span class="simplerp-tag simplerp-tag-lore">${html(item.type)}</span>` : kind === 'presets' ? icon('link') : '';
-      return `<details class="simplerp-record" data-record="${html(key)}"><summary>${typeChip}${this.recordHeading(title || itemTitle(room, item, kind), kind === 'dateLogs' ? item.date.display : kind === 'extras' || kind === 'presets' ? item.triggers.join(' · ') : '')}<small class="simplerp-record-meta">${displayCount(body.length)}자</small>${excluded ? '<small class="simplerp-record-meta">용량 후보</small>' : ''}${controls ? this.rowControls(item, kind) : iconButton('state-edit', '편집', 'edit', `data-state-key="${html(item.key)}"`)}</summary><div class="simplerp-record-body" data-record-body></div></details>`;
+      return `<details class="simplerp-record" data-record="${html(key)}"><summary>${typeChip}${this.recordHeading(title || itemTitle(room, item, kind), kind === 'dateLogs' ? item.date.display : kind === 'extras' || kind === 'presets' ? item.triggers.join(' · ') : '')}<small class="simplerp-record-meta">${displayCount(body.length)}자</small>${excluded ? '<small class="simplerp-record-meta">용량 후보</small>' : ''}${controls ? this.rowControls(item, kind) : iconButton('state-edit', '편집', 'edit', `data-state-key="${html(item.key)}"`)}${kind === 'dateLogs' ? dragHandle(room.memory.dateLogs.indexOf(item)) : ''}</summary><div class="simplerp-record-body" data-record-body></div></details>`;
     }
     mountRecord(details) {
       const body = details.querySelector('[data-record-body]');
@@ -7752,14 +7779,20 @@ button[aria-pressed=true], .simplerp-active {
       const room = this.controller.draft;
       const narrative = this.summaryTab === 'summary';
       const body = narrative ? room.memory.summary.body : room.memory.currentState.body;
-      const tabs = `<div class="simplerp-subtabs">${[['summary', '서사요약'], ['state', '현재상태']].map(([key, name]) => `<button type="button" data-action="summary-tab" data-tab="${key}" aria-pressed="${this.summaryTab === key}">${name}</button>`).join('')}</div>`;
-      const toolbar = `<div class="simplerp-toolbar"><small class="simplerp-record-meta">${displayCount(body.length)}자</small><div class="simplerp-actions">${narrative
+      const bar = `<div class="simplerp-history-bar"><div class="simplerp-history-tabs" role="tablist">${[['summary', '서사요약'], ['state', '현재상태']].map(([key, name]) => `<button type="button" role="tab" data-action="summary-tab" data-tab="${key}" aria-selected="${this.summaryTab === key}" aria-pressed="${this.summaryTab === key}">${name}</button>`).join('')}</div><small class="simplerp-record-meta">${displayCount(body.length)}자</small><div class="simplerp-actions">${narrative
         ? `${switchButton('summary-enabled', '서사요약 전체 주입', room.selection.summaryEnabled)}${iconButton('help', '서사요약 도움말', 'help', 'data-help="summary"')}${iconButton('summary-text', '전체 텍스트 편집', 'text')}`
         : `${switchButton('state-enabled', '현재상태 전체 주입', room.selection.stateEnabled)}${iconButton('state-text', '전체 텍스트 편집', 'text')}${iconButton('state-add', '현재상태 추가', 'plus')}`}</div></div>`;
       if (narrative) {
-        return `${tabs}${toolbar}${body.trim() ? '<div class="simplerp-summary-body" data-summary-body></div>' : '<p class="simplerp-empty">서사요약 없음</p>'}`;
+        // "번호.제목: 내용" 줄은 세 열로 맞추고, 형식이 다른 줄은 한 행 전체에 표시한다.
+        const rows = body.split('\n').filter(line => line.trim()).map(line => {
+          const match = /^\s*(\d+)\.\s*([^:：]{1,40}?)\s*[:：]\s*(.*)$/.exec(line);
+          return match
+            ? `<span class="simplerp-summary-no">${match[1]}.</span><strong>${html(match[2])}</strong><span>${html(match[3])}</span>`
+            : `<span class="simplerp-summary-line">${html(line)}</span>`;
+        });
+        return `${bar}${rows.length ? `<div class="simplerp-summary-body">${rows.join('')}</div>` : '<p class="simplerp-empty">서사요약 없음</p>'}`;
       }
-      return `${tabs}${toolbar}<div class="simplerp-list">${parseStateSections(body).map(item => this.record(item, 'state', item.title, false)).join('') || '<p class="simplerp-empty">현재상태 없음</p>'}</div>`;
+      return `${bar}<div class="simplerp-list">${parseStateSections(body).map(item => this.record(item, 'state', item.title, false)).join('') || '<p class="simplerp-empty">현재상태 없음</p>'}</div>`;
     }
     datesView() {
       const room = this.controller.draft;
@@ -7769,7 +7802,7 @@ button[aria-pressed=true], .simplerp-active {
       const anyOpen = dateGroupKeys(tree).some(key => !this.closedDateGroups.has(key));
       const render = nodes => nodes.map(node => node.item
         ? this.record(node.item, 'dateLogs')
-        : `<details class="simplerp-date-group" data-date-group="${html(node.key)}" ${this.closedDateGroups.has(node.key) ? '' : 'open'}><summary><span class="simplerp-record-title">${html(node.label)}</span><small class="simplerp-record-meta">${node.count}</small></summary><div class="simplerp-date-children">${render(node.children)}</div></details>`).join('');
+        : `<details class="simplerp-date-group" data-date-group="${html(node.key)}" data-range="${node.first},${node.last}" ${this.closedDateGroups.has(node.key) ? '' : 'open'}><summary><span class="simplerp-record-title">${html(node.label)}</span><small class="simplerp-record-meta">${node.count}</small></summary><div class="simplerp-date-children">${render(node.children)}</div></details>`).join('');
       return `<div class="simplerp-toolbar">${switchButton('date-auto', '날짜로그 자동 주입', selection.autoDates)}<label>최근<select aria-label="최근 기록 최대" data-date-setting="recentCount" ${selection.autoDates ? '' : 'disabled'}>${options(selection.recentCount)}</select></label><label>관련<select aria-label="관련 기록 최대" data-date-setting="relatedCount" ${selection.autoDates ? '' : 'disabled'}>${options(selection.relatedCount)}</select></label><div class="simplerp-actions">${iconButton('help', '날짜로그 도움말', 'help', 'data-help="dates"')}${iconButton('date-tree', anyOpen ? '전체 접기' : '전체 펼치기', anyOpen ? 'collapse' : 'expand', tree.some(node => node.children) ? '' : 'disabled')}${iconButton('item-add', '날짜로그 추가', 'plus', 'data-kind="dateLogs"')}</div></div><div class="simplerp-list">${render(tree) || '<p class="simplerp-empty">날짜로그 없음</p>'}</div>${this.moreRows(room.memory.dateLogs.length)}`;
     }
     // 묶음을 직접 접고 펼칠 때 전체 접기/펼치기 버튼만 갱신한다.
@@ -7779,6 +7812,81 @@ button[aria-pressed=true], .simplerp-active {
         const anyOpen = Array.from(this.main.querySelectorAll('[data-date-group]')).some(details => details.open);
         button.outerHTML = iconButton('date-tree', anyOpen ? '전체 접기' : '전체 펼치기', anyOpen ? 'collapse' : 'expand');
       }
+    }
+    // 손잡이를 끌어 날짜로그·공용 프리셋 순서를 바꾼다. 접힌 날짜 묶음은 한 덩어리로 보고,
+    // 날짜로그는 자기와 다른 날짜로 묶인 구간 안에는 놓을 수 없다.
+    startDrag(event, handle) {
+      const controller = this.controller;
+      controller.assertEditable();
+      const dates = this.currentTab === 'dates';
+      const items = dates ? controller.draft.memory.dateLogs : controller.presetDraft.library.items;
+      const from = Number(handle.dataset.drag);
+      const list = handle.closest('.simplerp-list');
+      const source = handle.closest('details');
+      const blocks = Array.from(list.querySelectorAll('[data-drag], details.simplerp-date-group:not([open]) > summary'))
+        .filter(node => node.getClientRects().length)
+        .map(node => {
+          const element = node.closest('details');
+          const [first, last] = node.dataset.drag ? [Number(node.dataset.drag), Number(node.dataset.drag)] : element.dataset.range.split(',').map(Number);
+          return { element, first, last };
+        });
+      const paths = dates ? items.map(item => datePath(item.date.display)) : null;
+      const allowed = position => {
+        const before = position - 1 === from ? position - 2 : position - 1;
+        const after = position === from ? position + 1 : position;
+        if (!dates || before < 0 || after >= items.length) {
+          return true;
+        }
+        const [left, right, own] = [paths[before], paths[after], paths[from]];
+        for (let depth = 0; depth < Math.min(left.length, right.length) && left[depth] === right[depth]; depth += 1) {
+          if (own[depth] !== left[depth]) {
+            return false;
+          }
+        }
+        return true;
+      };
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const scroller = this.main.querySelector('.simplerp-body');
+      const marker = document.createElement('div');
+      marker.className = 'simplerp-drop-marker';
+      list.classList.add('simplerp-drop-host');
+      list.append(marker);
+      source.classList.add('simplerp-dragging');
+      let position = null;
+      const move = moveEvent => {
+        const y = moveEvent.clientY;
+        const view = scroller.getBoundingClientRect();
+        if (y < view.top + 28 || y > view.bottom - 28) {
+          scroller.scrollTop += y < view.top + 28 ? -12 : 12;
+        }
+        const rects = blocks.map(block => block.element.getBoundingClientRect());
+        const index = rects.findIndex(rect => y < rect.top + rect.height / 2);
+        const at = index < 0 ? blocks.length : index;
+        position = at < blocks.length ? blocks[at].first : blocks[blocks.length - 1].last + 1;
+        const top = at < blocks.length ? rects[at].top : rects[rects.length - 1].bottom;
+        marker.style.top = `${top - list.getBoundingClientRect().top - 1}px`;
+        marker.dataset.invalid = String(!allowed(position));
+      };
+      const finish = commit => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', drop);
+        handle.removeEventListener('pointercancel', cancel);
+        marker.remove();
+        list.classList.remove('simplerp-drop-host');
+        source.classList.remove('simplerp-dragging');
+        if (!commit || position === null || position === from || position === from + 1 || !allowed(position)) {
+          return;
+        }
+        const [item] = items.splice(from, 1);
+        items.splice(position > from ? position - 1 : position, 0, item);
+        controller.edited();
+      };
+      const drop = () => finish(true);
+      const cancel = () => finish(false);
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', drop);
+      handle.addEventListener('pointercancel', cancel);
     }
     moreRows(length) {
       return length > this.visibleRows ? textButton('more-rows', `더 보기 · ${length}개`) : '';
@@ -7794,7 +7902,7 @@ button[aria-pressed=true], .simplerp-active {
         isPlayer: false
       }, ...actors];
       const rows = room.memory.people[this.peopleTab].filter(item => !this.selectedActor || [item.speakerId, item.targetId, item.fromId, item.toId, ...(item.knowledge || []).map(row => row.actorId), ...(item.concealments || []).flatMap(row => [row.holderId, ...row.targetIds])].includes(this.selectedActor));
-      return `<div class="simplerp-toolbar"><details class="simplerp-actor-panel" ${this.actorListOpen ? 'open' : ''} style="flex:1;min-width:0"><summary><span>${html(selected?.name || '전체')} · ${actors.length}명</span></summary><div class="simplerp-actor-options">${options.map(actor => `<div class="simplerp-actor-row"><button type="button" data-action="actor-select" data-id="${html(actor.id)}" aria-pressed="${this.selectedActor === actor.id}"><strong>${html(actor.name)}</strong><span class="simplerp-actor-alias">${html(actor.aliases.join(' · '))}</span>${actor.isPlayer ? '<small class="simplerp-tag">PC</small>' : ''}</button>${actor.id ? iconButton('item-edit', '인물 편집', 'edit', `data-kind="actors" data-id="${actor.id}"`) : ''}</div>`).join('')}<button type="button" class="simplerp-actor-add" data-action="item-add" data-kind="actors">＋ 인물 추가</button></div></details><div class="simplerp-actions">${iconButton('help', '인물 도움말', 'help', 'data-help="people"')}${iconButton('item-add', '정보 추가', 'plus', `data-kind="${this.peopleTab}"`)}</div></div><div class="simplerp-subtabs">${[['facts', '인지'], ['speech', '호칭·말투'], ['relationships', '관계·감정선']].map(([key, name]) => `<button type="button" data-action="people-tab" data-tab="${key}" aria-pressed="${this.peopleTab === key}">${name}</button>`).join('')}</div><div class="simplerp-list">${rows.slice(0, this.visibleRows).map(item => this.record(item, this.peopleTab)).join('') || '<p class="simplerp-empty">정보 없음</p>'}</div>${this.moreRows(rows.length)}`;
+      return `<div class="simplerp-history-bar"><div class="simplerp-history-tabs" role="tablist">${[['facts', '인지'], ['speech', '호칭·말투'], ['relationships', '관계·감정선']].map(([key, name]) => `<button type="button" role="tab" data-action="people-tab" data-tab="${key}" aria-selected="${this.peopleTab === key}" aria-pressed="${this.peopleTab === key}">${name}</button>`).join('')}</div><div class="simplerp-actions">${iconButton('help', '인물 도움말', 'help', 'data-help="people"')}${iconButton('item-add', '정보 추가', 'plus', `data-kind="${this.peopleTab}"`)}</div></div><div class="simplerp-toolbar"><details class="simplerp-actor-panel" ${this.actorListOpen ? 'open' : ''} style="flex:1;min-width:0"><summary><span>${html(selected?.name || '전체')} · ${actors.length}명</span></summary><div class="simplerp-actor-options">${options.map(actor => `<div class="simplerp-actor-row"><button type="button" data-action="actor-select" data-id="${html(actor.id)}" aria-pressed="${this.selectedActor === actor.id}"><strong>${html(actor.name)}</strong><span class="simplerp-actor-alias">${html(actor.aliases.join(' · '))}</span>${actor.isPlayer ? '<small class="simplerp-tag">PC</small>' : ''}</button>${actor.id ? iconButton('item-edit', '인물 편집', 'edit', `data-kind="actors" data-id="${actor.id}"`) : ''}</div>`).join('')}<button type="button" class="simplerp-actor-add" data-action="item-add" data-kind="actors">＋ 인물 추가</button></div></details></div><div class="simplerp-list">${rows.slice(0, this.visibleRows).map(item => this.record(item, this.peopleTab)).join('') || '<p class="simplerp-empty">정보 없음</p>'}</div>${this.moreRows(rows.length)}`;
     }
     loreView() {
       const room = this.controller.draft;
@@ -7825,7 +7933,7 @@ button[aria-pressed=true], .simplerp-active {
       const body = itemBody(this.controller.draft, item, 'presets');
       const attributes = `data-id="${html(item.id)}"`;
       this.recordData.set(item.id, { item, kind: 'presets', body });
-      return `<details class="simplerp-record simplerp-preset" data-record="${html(item.id)}"><summary>${this.recordHeading(item.title, item.triggers.join(' · '))}<small class="simplerp-record-meta" title="사용 중인 채팅방 · 글자수">${icon('link')} ${this.controller.presetRooms(item.id)?.length ?? '…'} · ${displayCount(body.length)}자</small>${iconButton('preset-up', '위로', 'up', `${attributes} ${index ? '' : 'disabled'}`)}${iconButton('preset-down', '아래로', 'down', `${attributes} ${index + 1 < presets.library.items.length ? '' : 'disabled'}`)}${iconButton('preset-link', linked ? '이 채팅방 연결 해제' : '이 채팅방에 연결', 'link', `${attributes} aria-pressed="${linked}" style="color:${linked ? '#efd3a3' : '#98a6bd'}"`)}${iconButton('preset-edit', '편집', 'edit', attributes)}</summary><div class="simplerp-record-body" data-record-body></div></details>`;
+      return `<details class="simplerp-record simplerp-preset" data-record="${html(item.id)}"><summary>${this.recordHeading(item.title, item.triggers.join(' · '))}<small class="simplerp-record-meta" title="사용 중인 채팅방 · 글자수">${icon('link')} ${this.controller.presetRooms(item.id)?.length ?? '…'} · ${displayCount(body.length)}자</small>${iconButton('preset-link', linked ? '이 채팅방 연결 해제' : '이 채팅방에 연결', 'link', `${attributes} aria-pressed="${linked}" style="color:${linked ? '#efd3a3' : '#98a6bd'}"`)}${iconButton('preset-edit', '편집', 'edit', attributes)}${dragHandle(index)}</summary><div class="simplerp-record-body" data-record-body></div></details>`;
     }
     async loadPresetUsage() {
       if (!this.controller.presetLinksCache) {
@@ -7891,7 +7999,7 @@ button[aria-pressed=true], .simplerp-active {
     async action(action, button) {
       const controller = this.controller;
       const room = controller.draft;
-      if (['rename', 'summary-enabled', 'summary-text', 'state-enabled', 'date-auto', 'item-enabled', 'item-pinned', 'state-text', 'state-add', 'item-add', 'item-edit', 'preset-add', 'preset-edit', 'preset-up', 'preset-down', 'preset-link', 'import'].includes(action)) {
+      if (['rename', 'summary-enabled', 'summary-text', 'state-enabled', 'date-auto', 'item-enabled', 'item-pinned', 'state-text', 'state-add', 'item-add', 'item-edit', 'preset-add', 'preset-edit', 'preset-link', 'import'].includes(action)) {
         controller.assertEditable();
       }
       switch (action) {
@@ -7966,15 +8074,6 @@ button[aria-pressed=true], .simplerp-active {
           return this.editPreset(null);
         case 'preset-edit':
           return this.editPreset(button.dataset.id);
-        case 'preset-up':
-        case 'preset-down': {
-          const items = controller.presetDraft.library.items;
-          const index = items.findIndex(item => item.id === button.dataset.id);
-          const [item] = items.splice(index, 1);
-          items.splice(action === 'preset-up' ? index - 1 : index + 1, 0, item);
-          controller.edited();
-          return;
-        }
         case 'preset-link': {
           const links = controller.presetDraft.links.items;
           if (Object.hasOwn(links, button.dataset.id)) {
@@ -8902,8 +9001,10 @@ button[aria-pressed=true], .simplerp-active {
         if (!data.after || typeof data.after !== 'object' || !data.after.memory) {
           throw new SimpleRPError('비교할 수 있는 JSON 응답이 없습니다. 응답 다운로드에서 확인하세요.');
         }
-        const before = { memory: data.before.memory, extras: data.before.extras || [] };
-        const after = { memory: data.after.memory, extras: data.after.extras || before.extras };
+        // 데이터구조 3에서 남은 이력에는 서사요약이 없으므로 빈 값으로 비교한다.
+        const memoryOf = memory => ({ summary: { body: '' }, ...memory });
+        const before = { memory: memoryOf(data.before.memory), extras: data.before.extras || [] };
+        const after = { memory: memoryOf(data.after.memory), extras: data.after.extras || before.extras };
         this.openDiff({ before, after, diff: await buildDiff(before, after, true) }, null, true);
       }));
       paint();
@@ -9568,7 +9669,7 @@ button[aria-pressed=true], .simplerp-active {
         assertRestoreSource();
         const restored = await this.withOverwriteConfirmation(overwrite => {
           assertRestoreSource();
-          return repository.replace(snapshot, before.stamp, true, overwrite);
+          return repository.replace(snapshot, before.stamp, before.snapshot, overwrite);
         });
         if (!restored) {
           return;
@@ -10241,7 +10342,7 @@ button[aria-pressed=true], .simplerp-active {
         ],
         dates: [
           ['자동주입', [['최근', '목록 끝(최신 서사)부터 최대 N개 후보'], ['관련', '그 밖에서 점수 높은 순으로 최대 N개 후보'], ['점수', '드문 단어일수록, 최근 턴일수록 높음']]],
-          ['목록', [['묶음', '연속된 같은 연·월·일이 2개 이상이면 자동으로 묶음'], ['순서', '저장 순서(서사순) 유지']]],
+          ['목록', [['묶음', '연속된 같은 연·월·일이 2개 이상이면 자동으로 묶음'], ['순서', '저장 순서(서사순) 유지'], ['순서변경', '손잡이를 끌어 이동. 다른 날짜 묶음 안에는 놓을 수 없음']]],
           policy
         ],
         people: [scoring, policy],
@@ -10252,7 +10353,7 @@ button[aria-pressed=true], .simplerp-active {
           policy
         ],
         presets: [
-          ['공용 프리셋', [['용도', '여러 채팅방에서 함께 쓰는 기타 항목'], ['수정', '저장하면 연결한 모든 채팅방에 적용'], ['연결', '사슬 버튼으로 이 채팅방에서 사용']]],
+          ['공용 프리셋', [['용도', '여러 채팅방에서 함께 쓰는 기타 항목'], ['수정', '저장하면 연결한 모든 채팅방에 적용'], ['연결', '사슬 버튼으로 이 채팅방에서 사용'], ['순서변경', '손잡이를 끌어 이동']]],
           ['방별설정', [['사용·고정', '이 채팅방 탭에서 채팅방마다 따로 설정']]],
           ['주의', [['초과', '내용이 길어지면 연결한 다른 채팅방의 주입이 용량 초과로 해제될 수 있음']]]
         ]
