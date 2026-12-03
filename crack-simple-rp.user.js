@@ -8527,6 +8527,11 @@ button[aria-pressed=true], .simplerp-active {
         }
         context.body.innerHTML = fields;
         context.body.querySelectorAll('[data-knowledge-actor]').forEach(control => control.addEventListener('change', () => {
+          // 목록에 없는 인물은 미확인이므로, 미확인 선택은 행을 지운다.
+          if (control.value === '미확인') {
+            working.knowledge = working.knowledge.filter(knowledge => knowledge.actorId !== control.dataset.knowledgeActor);
+            return;
+          }
           let row = working.knowledge.find(knowledge => knowledge.actorId === control.dataset.knowledgeActor);
           if (!row) {
             row = { actorId: control.dataset.knowledgeActor, status: '미확인' };
