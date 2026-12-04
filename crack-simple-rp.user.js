@@ -6651,7 +6651,29 @@ button[aria-pressed=true], .simplerp-active {
         transform: rotate(360deg);
     }
 }
+.simplerp-slide-next {
+    animation: simplerp-slide-next .2s ease-out;
+}
+.simplerp-slide-prev {
+    animation: simplerp-slide-prev .2s ease-out;
+}
+@keyframes simplerp-slide-next {
+    from {
+        transform: translateX(36px);
+        opacity: .35;
+    }
+}
+@keyframes simplerp-slide-prev {
+    from {
+        transform: translateX(-36px);
+        opacity: .35;
+    }
+}
 @media (prefers-reduced-motion: reduce) {
+    .simplerp-slide-next,
+    .simplerp-slide-prev {
+        animation: none;
+    }
     .simplerp-spinner {
         animation: none;
         border-style: dashed;
@@ -7380,30 +7402,54 @@ button[aria-pressed=true], .simplerp-active {
         });
       });
       // 본문에서 좌우로 밀면 화면 안쪽 탭(서사요약/현재상태 등)을 옆 탭으로 바꾼다. 아래 메뉴 탭은 바꾸지 않는다.
+      // 미는 동안 내용이 손가락을 따라 움직이고, 옆 탭이 없으면 조금만 움직여 끝임을 알린다.
       const body = this.main.querySelector('.simplerp-body');
+      const innerTabs = () => [...body.querySelectorAll(':scope > .simplerp-history-bar .simplerp-history-tabs [role="tab"]')];
+      const moveContent = (x, animate) => body.querySelectorAll(':scope > *').forEach(element => {
+        element.style.transition = animate ? 'transform .18s ease-out' : '';
+        element.style.transform = x ? `translateX(${x}px)` : '';
+      });
       let swipe = null;
       body.addEventListener('touchstart', event => {
         const touch = event.touches[0];
         swipe = event.touches.length === 1 && !event.target.closest('input, textarea, select, [data-drag], pre')
-          ? { x: touch.clientX, y: touch.clientY }
+          ? { x: touch.clientX, y: touch.clientY, axis: null }
           : null;
       }, { passive: true });
-      body.addEventListener('touchend', event => {
+      body.addEventListener('touchmove', event => {
+        const touch = event.touches[0];
+        if (!swipe || !touch) {
+          return;
+        }
+        const dx = touch.clientX - swipe.x;
+        const dy = touch.clientY - swipe.y;
+        if (!swipe.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 10) {
+          const tabs = innerTabs();
+          swipe.axis = tabs.length && Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : 'y';
+          swipe.index = tabs.findIndex(tab => tab.getAttribute('aria-pressed') === 'true');
+          swipe.count = tabs.length;
+        }
+        if (swipe.axis === 'x') {
+          const target = swipe.index + (dx < 0 ? 1 : -1);
+          moveContent(target >= 0 && target < swipe.count ? dx * 0.6 : dx * 0.15, false);
+        }
+      }, { passive: true });
+      const endSwipe = event => {
         const start = swipe;
         swipe = null;
-        const touch = event.changedTouches[0];
-        if (!start || !touch) {
+        if (start?.axis !== 'x') {
           return;
         }
-        const dx = touch.clientX - start.x;
-        const dy = touch.clientY - start.y;
-        if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) {
-          return;
+        const dx = (event.changedTouches[0]?.clientX ?? start.x) - start.x;
+        const next = innerTabs()[start.index + (dx < 0 ? 1 : -1)];
+        if (event.type === 'touchend' && Math.abs(dx) >= 60 && next) {
+          next.click();
+        } else {
+          moveContent(0, true);
         }
-        const tabs = [...body.querySelectorAll(':scope > .simplerp-history-bar .simplerp-history-tabs [role="tab"]')];
-        const next = tabs[tabs.findIndex(tab => tab.getAttribute('aria-pressed') === 'true') + (dx < 0 ? 1 : -1)];
-        next?.click();
-      }, { passive: true });
+      };
+      body.addEventListener('touchend', endSwipe, { passive: true });
+      body.addEventListener('touchcancel', endSwipe, { passive: true });
       this.main.addEventListener('pointerdown', event => {
         const handle = event.target.closest('[data-drag]');
         if (handle && event.button === 0) {
@@ -7438,6 +7484,19 @@ button[aria-pressed=true], .simplerp-active {
         }
       }, true);
       this.launcherHost = null;
+    }
+    // 안쪽 탭 전환은 맨 위에서 시작하고, 고른 탭이 있는 쪽에서 내용이 미끄러져 들어온다.
+    switchInnerTab(button, apply) {
+      const tabs = [...button.parentElement.querySelectorAll('[role="tab"]')];
+      const from = tabs.findIndex(tab => tab.getAttribute('aria-pressed') === 'true');
+      const to = tabs.indexOf(button);
+      apply();
+      this.render();
+      const body = this.main.querySelector('.simplerp-body');
+      body.scrollTop = 0;
+      if (from !== to) {
+        body.querySelectorAll(':scope > *').forEach(element => element.classList.add(to > from ? 'simplerp-slide-next' : 'simplerp-slide-prev'));
+      }
     }
     pushHistoryGuard() {
       if (!this.historyGuard) {
@@ -8172,6 +8231,7 @@ button[aria-pressed=true], .simplerp-active {
           this.currentTab = button.dataset.tab;
           this.visibleRows = 100;
           this.render();
+          this.main.querySelector('.simplerp-body').scrollTop = 0;
           if (this.currentTab === 'extras' && this.extrasTab === 'shared') {
             await this.loadPresetUsage();
           }
@@ -8180,9 +8240,10 @@ button[aria-pressed=true], .simplerp-active {
           }
           return;
         case 'extras-tab':
-          this.extrasTab = button.dataset.tab;
-          this.visibleRows = 100;
-          this.render();
+          this.switchInnerTab(button, () => {
+            this.extrasTab = button.dataset.tab;
+            this.visibleRows = 100;
+          });
           if (this.extrasTab === 'shared') {
             await this.loadPresetUsage();
           }
@@ -8203,8 +8264,7 @@ button[aria-pressed=true], .simplerp-active {
           return;
         }
         case 'people-tab':
-          this.peopleTab = button.dataset.tab;
-          this.render();
+          this.switchInnerTab(button, () => { this.peopleTab = button.dataset.tab; });
           return;
         case 'actor-select':
           this.selectedActor = button.dataset.id;
@@ -8257,8 +8317,7 @@ button[aria-pressed=true], .simplerp-active {
           }
           return;
         case 'summary-tab':
-          this.summaryTab = button.dataset.tab;
-          this.render();
+          this.switchInnerTab(button, () => { this.summaryTab = button.dataset.tab; });
           return;
         case 'summary-enabled':
           room.selection.summaryEnabled = !room.selection.summaryEnabled;
