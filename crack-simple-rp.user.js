@@ -6126,6 +6126,7 @@ h3 {
     padding: 12px;
     flex: 1;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     scrollbar-color: #44516a transparent;
 }
@@ -6659,14 +6660,14 @@ button[aria-pressed=true], .simplerp-active {
 }
 @keyframes simplerp-slide-next {
     from {
-        transform: translateX(36px);
-        opacity: .35;
+        transform: translateX(24px);
+        opacity: .6;
     }
 }
 @keyframes simplerp-slide-prev {
     from {
-        transform: translateX(-36px);
-        opacity: .35;
+        transform: translateX(-24px);
+        opacity: .6;
     }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -7402,10 +7403,10 @@ button[aria-pressed=true], .simplerp-active {
         });
       });
       // 본문에서 좌우로 밀면 화면 안쪽 탭(서사요약/현재상태 등)을 옆 탭으로 바꾼다. 아래 메뉴 탭은 바꾸지 않는다.
-      // 미는 동안 내용이 손가락을 따라 움직이고, 옆 탭이 없으면 조금만 움직여 끝임을 알린다.
+      // 미는 동안 탭바는 고정하고 탭 내용만 손가락을 따라 움직인다. 옆 탭이 없으면 조금만 움직여 끝임을 알린다.
       const body = this.main.querySelector('.simplerp-body');
       const innerTabs = () => [...body.querySelectorAll(':scope > .simplerp-history-bar .simplerp-history-tabs [role="tab"]')];
-      const moveContent = (x, animate) => body.querySelectorAll(':scope > *').forEach(element => {
+      const moveContent = (x, animate) => this.innerTabContent().forEach(element => {
         element.style.transition = animate ? 'transform .18s ease-out' : '';
         element.style.transform = x ? `translateX(${x}px)` : '';
       });
@@ -7426,12 +7427,11 @@ button[aria-pressed=true], .simplerp-active {
         if (!swipe.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 10) {
           const tabs = innerTabs();
           swipe.axis = tabs.length && Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : 'y';
+          swipe.tabs = tabs;
           swipe.index = tabs.findIndex(tab => tab.getAttribute('aria-pressed') === 'true');
-          swipe.count = tabs.length;
         }
         if (swipe.axis === 'x') {
-          const target = swipe.index + (dx < 0 ? 1 : -1);
-          moveContent(target >= 0 && target < swipe.count ? dx * 0.6 : dx * 0.15, false);
+          moveContent(swipe.tabs[swipe.index + (dx < 0 ? 1 : -1)] ? dx * 0.6 : dx * 0.15, false);
         }
       }, { passive: true });
       const endSwipe = event => {
@@ -7441,7 +7441,7 @@ button[aria-pressed=true], .simplerp-active {
           return;
         }
         const dx = (event.changedTouches[0]?.clientX ?? start.x) - start.x;
-        const next = innerTabs()[start.index + (dx < 0 ? 1 : -1)];
+        const next = start.tabs[start.index + (dx < 0 ? 1 : -1)];
         if (event.type === 'touchend' && Math.abs(dx) >= 60 && next) {
           next.click();
         } else {
@@ -7485,6 +7485,16 @@ button[aria-pressed=true], .simplerp-active {
       }, true);
       this.launcherHost = null;
     }
+    // 탭바와 탭 공통 도구줄(인물 선택)을 뺀 안쪽 탭 내용.
+    innerTabContent() {
+      const body = this.main.querySelector('.simplerp-body');
+      const bar = body.querySelector(':scope > .simplerp-history-bar');
+      const content = [];
+      for (let element = bar?.nextElementSibling; element; element = element.nextElementSibling) {
+        if (!element.matches('.simplerp-toolbar')) content.push(element);
+      }
+      return content;
+    }
     // 안쪽 탭 전환은 맨 위에서 시작하고, 고른 탭이 있는 쪽에서 내용이 미끄러져 들어온다.
     switchInnerTab(button, apply) {
       const tabs = [...button.parentElement.querySelectorAll('[role="tab"]')];
@@ -7492,10 +7502,9 @@ button[aria-pressed=true], .simplerp-active {
       const to = tabs.indexOf(button);
       apply();
       this.render();
-      const body = this.main.querySelector('.simplerp-body');
-      body.scrollTop = 0;
+      this.main.querySelector('.simplerp-body').scrollTop = 0;
       if (from !== to) {
-        body.querySelectorAll(':scope > *').forEach(element => element.classList.add(to > from ? 'simplerp-slide-next' : 'simplerp-slide-prev'));
+        this.innerTabContent().forEach(element => element.classList.add(to > from ? 'simplerp-slide-next' : 'simplerp-slide-prev'));
       }
     }
     pushHistoryGuard() {
