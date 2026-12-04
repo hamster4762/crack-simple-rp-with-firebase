@@ -1,6 +1,19 @@
 {
   "versions": [
     {
+      "version": "4.0.0.0",
+      "downloadURL": "https://raw.githubusercontent.com/hamster4762/crack-simple-rp-with-firebase/refs/heads/main/crack-simple-rp.user.js",
+      "changes": [
+        "서사요약 기능 추가",
+        "주입 선별로직 개선 : 날짜, 인물, 자료집, 기타 항목을 하나의 점수 기준으로 선별",
+        "구축 지침 개편 : 용량개선, 수위보존, 전체구축은 인물 명부만 참고",
+        "자동구축 수정 : 자동압축 제거, 바로실행에서 전체구축/이어서구축/압축 선택, 실행이력 방별 10건으로 확대·다운로드 미리보기",
+        "UI 개선 : 날짜로그 트리, 드래그 순서변경, 탭 디자인 통일, 주입중 목록을 주입 순서로 표시",
+        "Mobile UI 개선 : 내부탭 스와이프, 뒤로가기로 창 닫기",
+        "버그 수정: 자료집 검색 한글 입력, 전체복원 시 마지막수정일 변경되는문제 수정, 크랙에서 지연 응답 시 상태처리 수정"
+      ]
+    },
+    {
       "version": "3.0.0.1",
       "downloadURL": "https://raw.githubusercontent.com/hamster4762/crack-simple-rp-with-firebase/refs/heads/main/crack-simple-rp.user.js",
       "changes": [
