@@ -6279,25 +6279,75 @@ h3 {
     font-weight: 600;
 }
 .simplerp-summary-body {
-    display: grid;
-    grid-template-columns: auto minmax(0, max-content) 1fr;
-    gap: 5px 8px;
-    padding: 8px 4px;
-    color: #c8d2e4;
-    font-size: 12px;
+    list-style: none;
+    margin: 0;
+    padding: 10px 2px 2px;
     overflow-wrap: anywhere;
 }
+.simplerp-summary-item {
+    position: relative;
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    gap: 10px;
+    padding-bottom: 12px;
+}
+.simplerp-summary-item::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    top: 22px;
+    bottom: 0;
+    width: 2px;
+    background: var(--simplerp-line);
+}
+.simplerp-summary-item:last-child::before {
+    display: none;
+}
 .simplerp-summary-no {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1.5px solid #4a5672;
+    background: var(--simplerp-bg);
     color: var(--simplerp-muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
 }
-.simplerp-summary-body strong {
-    max-width: 10em;
+.simplerp-summary-item strong {
+    display: block;
+    padding-top: 1px;
     color: #e8edf6;
+    font-size: 12.5px;
+    line-height: 1.4;
 }
-.simplerp-summary-line {
-    grid-column: 1 / -1;
+.simplerp-summary-item p {
+    margin: 2px 0 0;
+    color: #a9b5c9;
+    font-size: 11.5px;
+    line-height: 1.55;
+}
+.simplerp-summary-latest .simplerp-summary-no {
+    border-color: var(--simplerp-accent);
+    background: var(--simplerp-accent);
+    color: #182138;
+    box-shadow: 0 0 0 3px rgba(172, 185, 246, .18);
+}
+.simplerp-summary-latest strong {
+    color: var(--simplerp-accent);
+}
+.simplerp-summary-sym {
+    color: var(--simplerp-accent);
+    font-weight: 700;
+    padding: 0 1px;
+}
+.simplerp-summary-note {
+    padding: 2px 0 8px;
+    color: var(--simplerp-muted);
+    font-size: 11.5px;
 }
 .simplerp-record-body {
     padding: 5px 10px 12px 16px;
@@ -7303,6 +7353,57 @@ button[aria-pressed=true], .simplerp-active {
         event.preventDefault();
         this.run(() => this.closeMain());
       });
+      // 창이 열려 있는 동안 기록 항목 하나를 두어, 기기 뒤로가기가 페이지 이동 대신 맨 위 창을 닫게 한다.
+      this.main.addEventListener('close', () => {
+        if (this.historyGuard && history.state?.simplerpGuard) {
+          this.historyGuard = false;
+          history.back();
+        }
+      });
+      window.addEventListener('popstate', () => {
+        if (!this.historyGuard || history.state?.simplerpGuard) {
+          return;
+        }
+        this.historyGuard = false;
+        if (!this.main.open) {
+          return;
+        }
+        this.run(async () => {
+          if (this.modalStack.length) {
+            await this.closeModal();
+          } else {
+            await this.closeMain();
+          }
+          if (this.main.open) {
+            this.pushHistoryGuard();
+          }
+        });
+      });
+      // 본문에서 좌우로 밀면 화면 안쪽 탭(서사요약/현재상태 등)을 옆 탭으로 바꾼다. 아래 메뉴 탭은 바꾸지 않는다.
+      const body = this.main.querySelector('.simplerp-body');
+      let swipe = null;
+      body.addEventListener('touchstart', event => {
+        const touch = event.touches[0];
+        swipe = event.touches.length === 1 && !event.target.closest('input, textarea, select, [data-drag], pre')
+          ? { x: touch.clientX, y: touch.clientY }
+          : null;
+      }, { passive: true });
+      body.addEventListener('touchend', event => {
+        const start = swipe;
+        swipe = null;
+        const touch = event.changedTouches[0];
+        if (!start || !touch) {
+          return;
+        }
+        const dx = touch.clientX - start.x;
+        const dy = touch.clientY - start.y;
+        if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+          return;
+        }
+        const tabs = [...body.querySelectorAll(':scope > .simplerp-history-bar .simplerp-history-tabs [role="tab"]')];
+        const next = tabs[tabs.findIndex(tab => tab.getAttribute('aria-pressed') === 'true') + (dx < 0 ? 1 : -1)];
+        next?.click();
+      }, { passive: true });
       this.main.addEventListener('pointerdown', event => {
         const handle = event.target.closest('[data-drag]');
         if (handle && event.button === 0) {
@@ -7337,6 +7438,13 @@ button[aria-pressed=true], .simplerp-active {
         }
       }, true);
       this.launcherHost = null;
+    }
+    pushHistoryGuard() {
+      if (!this.historyGuard) {
+        // 사이트 라우터가 쓰는 기존 state를 보존하고 표식만 더한다.
+        history.pushState({ ...(history.state || {}), simplerpGuard: true }, '', location.href);
+        this.historyGuard = true;
+      }
     }
     async run(operation, background = false) {
       try {
@@ -7412,6 +7520,7 @@ button[aria-pressed=true], .simplerp-active {
       this.currentTab = 'home';
       if (!this.main.open) {
         this.main.showModal();
+        this.pushHistoryGuard();
       }
       this.render();
       if (this.controller.currentRoomCache) {
@@ -7788,14 +7897,17 @@ button[aria-pressed=true], .simplerp-active {
         ? `${switchButton('summary-enabled', '서사요약 전체 주입', room.selection.summaryEnabled)}${iconButton('help', '서사요약 도움말', 'help', 'data-help="summary"')}${iconButton('summary-text', '전체 텍스트 편집', 'text')}`
         : `${switchButton('state-enabled', '현재상태 전체 주입', room.selection.stateEnabled)}${iconButton('state-text', '전체 텍스트 편집', 'text')}${iconButton('state-add', '현재상태 추가', 'plus')}`}</div></div>`;
       if (narrative) {
-        // "번호.제목: 내용" 줄은 세 열로 맞추고, 형식이 다른 줄은 한 행 전체에 표시한다.
-        const rows = body.split('\n').filter(line => line.trim()).map(line => {
-          const match = /^\s*(\d+)\.\s*([^:：]{1,40}?)\s*[:：]\s*(.*)$/.exec(line);
-          return match
-            ? `<span class="simplerp-summary-no">${match[1]}.</span><strong>${html(match[2])}</strong><span>${html(match[3])}</span>`
-            : `<span class="simplerp-summary-line">${html(line)}</span>`;
+        // "번호.제목: 내용" 줄은 타임라인 항목으로, 형식이 다른 줄은 메모로 표시한다. 마지막 항목은 최신으로 강조한다.
+        const lines = body.split('\n').filter(line => line.trim());
+        const matches = lines.map(line => /^\s*(\d+)\.\s*([^:：]{1,40}?)\s*[:：]\s*(.*)$/.exec(line));
+        const latest = matches.findLastIndex(Boolean);
+        const rows = lines.map((line, index) => {
+          const match = matches[index];
+          if (!match) return `<li class="simplerp-summary-note">${html(line)}</li>`;
+          const desc = html(match[3]).replace(/→|↔|↑|\+/g, '<span class="simplerp-summary-sym">$&</span>');
+          return `<li class="simplerp-summary-item${index === latest ? ' simplerp-summary-latest' : ''}"><span class="simplerp-summary-no">${match[1]}</span><div><strong>${html(match[2])}</strong><p>${desc}</p></div></li>`;
         });
-        return `${bar}${rows.length ? `<div class="simplerp-summary-body">${rows.join('')}</div>` : '<p class="simplerp-empty">서사요약 없음</p>'}`;
+        return `${bar}${rows.length ? `<ol class="simplerp-summary-body">${rows.join('')}</ol>` : '<p class="simplerp-empty">서사요약 없음</p>'}`;
       }
       return `${bar}<div class="simplerp-list">${parseStateSections(body).map(item => this.record(item, 'state', item.title, false)).join('') || '<p class="simplerp-empty">현재상태 없음</p>'}</div>`;
     }
